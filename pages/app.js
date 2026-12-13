@@ -196,6 +196,62 @@ function renderWorkflow(wf, allotted) {
   }
 }
 
+const CACHE_KEY = `oci_monitor_cache_${slug}`;
+
+function loadCachedPayload() {
+  try {
+    const raw = localStorage.getItem(CACHE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveCachedPayload(payload) {
+  try {
+    localStorage.setItem(CACHE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function showRateLimitState(statusCode) {
+  const pill = document.getElementById("status-pill");
+  const label = document.getElementById("status-label");
+  const cached = loadCachedPayload();
+
+  if (cached) {
+    if (cached.runs) renderRuns(cached.runs);
+    let allotted = false;
+    if (cached.issues) allotted = renderIssues(cached.issues);
+    if (cached.wf) renderWorkflow(cached.wf, allotted);
+    document.getElementById("api-foot").textContent =
+      `GitHub API ${statusCode} (showing cached)`;
+    return;
+  }
+
+  pill.className = "status-pill status-disabled";
+  label.textContent = `API ${statusCode}`;
+  document.getElementById("workflow-state").textContent = "RATE LIMIT";
+  document.getElementById("latest-outcome").textContent = "Open Actions tab directly";
+  document.getElementById("api-foot").textContent =
+    `GitHub API ${statusCode} rate limit — retry in a few mins`;
+
+  const runsList = document.getElementById("runs-list");
+  runsList.replaceChildren();
+  const runMsg = document.createElement("div");
+  runMsg.className = "empty-state";
+  runMsg.textContent = `GitHub public API rate-limited (HTTP ${statusCode}). Tap 'Actions' above to view runs.`;
+  runsList.appendChild(runMsg);
+
+  const issuesList = document.getElementById("issues-list");
+  issuesList.replaceChildren();
+  const issueMsg = document.createElement("div");
+  issueMsg.className = "empty-state";
+  issueMsg.textContent = `GitHub public API rate-limited (HTTP ${statusCode}). Tap 'Issues' above to check alerts.`;
+  issuesList.appendChild(issueMsg);
+}
+
 async function syncGitHub() {
   try {
     const [wfRes, runsRes, issuesRes] = await Promise.all([
@@ -204,16 +260,30 @@ async function syncGitHub() {
       fetch(`${apiBase}/issues?state=all&per_page=10`),
     ]);
 
-    if (runsRes.ok) renderRuns(await runsRes.json());
+    if (wfRes.status === 403 || runsRes.status === 403 || wfRes.status === 429 || runsRes.status === 429) {
+      const code = runsRes.status === 403 || runsRes.status === 429 ? runsRes.status : wfRes.status;
+      showRateLimitState(code);
+      return;
+    }
+
+    const wfData = wfRes.ok ? await wfRes.json() : null;
+    const runsData = runsRes.ok ? await runsRes.json() : null;
+    const issuesData = issuesRes.ok ? await issuesRes.json() : null;
+
+    if (runsData) renderRuns(runsData);
     let allotted = false;
-    if (issuesRes.ok) allotted = renderIssues(await issuesRes.json());
-    if (wfRes.ok) renderWorkflow(await wfRes.json(), allotted);
+    if (issuesData) allotted = renderIssues(issuesData);
+    if (wfData) renderWorkflow(wfData, allotted);
+
+    if (wfData || runsData || issuesData) {
+      saveCachedPayload({ wf: wfData, runs: runsData, issues: issuesData });
+    }
 
     document.getElementById("last-sync").textContent =
       `Synced: ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
-    document.getElementById("api-foot").textContent = "Auto-refresh 45s";
+    document.getElementById("api-foot").textContent = "Auto-refresh 120s";
   } catch {
-    document.getElementById("api-foot").textContent = "API rate limit — retry soon";
+    showRateLimitState("ERR");
   }
 }
 
@@ -259,5 +329,5 @@ for (const btn of document.querySelectorAll(".tab")) {
 document.getElementById("refresh-btn").addEventListener("click", syncGitHub);
 
 syncGitHub();
-setInterval(syncGitHub, 45000);
+setInterval(syncGitHub, 120000);
 setInterval(updateCountdown, 1000);

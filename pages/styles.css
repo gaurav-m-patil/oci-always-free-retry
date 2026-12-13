@@ -330,11 +330,51 @@ h1 {
 }
 
 .panel-card {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-height: 0;
+  max-height: 46dvh;
   display: flex;
   flex-direction: column;
   padding: 10px 12px;
+}
+
+.panel-card.collapsed {
+  flex: 0 0 auto;
+}
+
+.panel-card.collapsed .panel-header {
+  border-bottom: none;
+  padding-bottom: 0;
+  margin-bottom: 0;
+}
+
+.panel-card.collapsed .tab-pane {
+  display: none !important;
+}
+
+.panel-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.btn-collapse {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--text);
+  font-size: 0.82rem;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+
+.btn-collapse:hover {
+  border-color: var(--accent);
 }
 
 .panel-header {

@@ -217,8 +217,29 @@ async function syncGitHub() {
   }
 }
 
+const panelCard = document.getElementById("panel-card");
+const togglePanelBtn = document.getElementById("toggle-panel-btn");
+
+function setPanelExpanded(expanded) {
+  panelCard.classList.toggle("collapsed", !expanded);
+  togglePanelBtn.setAttribute("aria-expanded", String(expanded));
+  togglePanelBtn.textContent = expanded ? "▾" : "▸";
+}
+
+togglePanelBtn.addEventListener("click", () => {
+  const isCollapsed = panelCard.classList.contains("collapsed");
+  setPanelExpanded(isCollapsed);
+});
+
 for (const btn of document.querySelectorAll(".tab")) {
   btn.addEventListener("click", () => {
+    const wasActive = btn.classList.contains("active");
+    const isCollapsed = panelCard.classList.contains("collapsed");
+    if (wasActive && !isCollapsed) {
+      setPanelExpanded(false);
+      return;
+    }
+    setPanelExpanded(true);
     for (const t of document.querySelectorAll(".tab")) {
       t.classList.remove("active");
       t.setAttribute("aria-selected", "false");

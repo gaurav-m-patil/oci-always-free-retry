@@ -73,14 +73,17 @@
       </article>
     </section>
 
-    <section class="card panel-card">
+    <section class="card panel-card collapsed" id="panel-card">
       <div class="panel-header">
         <div class="tabs" role="tablist">
           <button class="tab active" type="button" data-tab="runs" role="tab" aria-selected="true">Runs</button>
           <button class="tab" type="button" data-tab="issues" role="tab" aria-selected="false">Issues</button>
           <button class="tab" type="button" data-tab="security" role="tab" aria-selected="false">Safety</button>
         </div>
-        <span class="repo-chip" id="repo-slug">gaurav-m-patil/oci-always-free-retry</span>
+        <div class="panel-right">
+          <span class="repo-chip" id="repo-slug">gaurav-m-patil/oci-always-free-retry</span>
+          <button class="btn-collapse" id="toggle-panel-btn" type="button" aria-expanded="false" title="Expand/Collapse">▸</button>
+        </div>
       </div>
 
       <div class="tab-pane active" id="tab-runs">

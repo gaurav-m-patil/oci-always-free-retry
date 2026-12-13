@@ -2,22 +2,26 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import signal
 import socket
 import subprocess
 import sys
+import time
 from pathlib import Path
-from typing import Any
+from typing import Any, AsyncIterator
 
+import httpx
 import oci
 import uvicorn
 from fastapi import FastAPI, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from db import TelemetryDB
 from oci_retry import (
     DEFAULT_BOOT_GB,
     DEFAULT_INTERVAL_SECONDS,
@@ -35,17 +39,29 @@ WEB_DIR = SCRIPT_DIR / "web"
 WORKFLOW_FILE = SCRIPT_DIR / ".github" / "workflows" / "oci-retry.yml"
 GITIGNORE_FILE = SCRIPT_DIR / ".gitignore"
 TASK_NAME = "OCI-AlwaysFree-Retry"
+ALLOWED_ORIGINS = {"http://127.0.0.1:8765", "http://localhost:8765"}
+GITHUB_REPO = "gaurav-m-patil/oci-always-free-retry"
 
 app = FastAPI(
     title="OCI Always Free Provisioner",
-    version="1.0.0",
+    version="2.0.0",
     docs_url="/api/docs",
 )
 
+_cloud_cache: dict[str, Any] = {"fetched_at": 0.0, "data": None}
+
 
 @app.middleware("http")
-async def add_security_headers(request: Request, call_next: Any) -> Response:
-    """Attach strict local security headers to all HTTP responses."""
+async def security_and_csrf_middleware(request: Request, call_next: Any) -> Response:
+    """Enforce localhost Origin check on mutating requests and attach security headers."""
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        origin = request.headers.get("origin")
+        if origin and origin not in ALLOWED_ORIGINS:
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "Cross-origin mutating requests are forbidden."},
+            )
+
     response: Response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
@@ -70,6 +86,15 @@ class ControlResponse(BaseModel):
     ok: bool
     message: str
     running: bool
+
+
+class SettingsPayload(BaseModel):
+    """Validated runtime settings persisted in SQLite."""
+
+    interval_seconds: int = Field(ge=60, le=600)
+    ocpus: float = Field(ge=1.0, le=4.0)
+    memory_gb: float = Field(ge=1.0, le=24.0)
+    boot_gb: int = Field(ge=47, le=200)
 
 
 def is_worker_running() -> bool:
@@ -102,6 +127,8 @@ def read_status_file() -> dict[str, Any]:
         "pid": None,
         "out_of_capacity_hits": 0,
         "rate_limit_hits": 0,
+        "network_error_hits": 0,
+        "last_latency_ms": None,
         "availability_domain": None,
         "image_name": None,
         "allotted": False,
@@ -135,6 +162,14 @@ def read_status_file() -> dict[str, Any]:
         default["state"] = "stopped"
         default["next_attempt_at"] = None
     return default
+
+
+def read_log_tail(lines: int = 120) -> dict[str, Any]:
+    """Read the last N lines of oci_retry.log safely."""
+    if not LOG_FILE.is_file():
+        return {"lines": [], "total_lines": 0}
+    content = LOG_FILE.read_text(encoding="utf-8", errors="replace").splitlines()
+    return {"lines": content[-lines:], "total_lines": len(content)}
 
 
 def _python_executable(windowless: bool = False) -> Path:
@@ -175,18 +210,95 @@ async def get_status() -> JSONResponse:
     return JSONResponse(read_status_file())
 
 
+@app.get("/api/analytics")
+async def get_analytics() -> JSONResponse:
+    """Return historical SQLite analytics, latency series, and outcome breakdown."""
+    return JSONResponse(TelemetryDB().get_analytics(recent_limit=30))
+
+
 @app.get("/api/logs")
 async def get_logs(lines: int = Query(default=120, ge=10, le=500)) -> JSONResponse:
     """Return the most recent lines from oci_retry.log."""
-    if not LOG_FILE.is_file():
-        return JSONResponse({"lines": [], "total_lines": 0})
-    content = LOG_FILE.read_text(encoding="utf-8", errors="replace").splitlines()
-    return JSONResponse(
-        {
-            "lines": content[-lines:],
-            "total_lines": len(content),
+    return JSONResponse(read_log_tail(lines))
+
+
+@app.get("/api/settings")
+async def get_settings() -> JSONResponse:
+    """Return persisted local retry settings."""
+    return JSONResponse(TelemetryDB().get_settings())
+
+
+@app.post("/api/settings")
+async def update_settings(payload: SettingsPayload) -> JSONResponse:
+    """Validate and persist updated local retry settings."""
+    saved = TelemetryDB().save_settings(payload.model_dump())
+    return JSONResponse({"ok": True, "settings": saved})
+
+
+@app.get("/api/cloud-status")
+async def get_cloud_status() -> JSONResponse:
+    """Fetch cached public GitHub Actions status for the unified local dashboard."""
+    now = time.monotonic()
+    if _cloud_cache["data"] is not None and (now - float(_cloud_cache["fetched_at"])) < 30.0:
+        return JSONResponse(_cloud_cache["data"])
+
+    base = f"https://api.github.com/repos/{GITHUB_REPO}"
+    try:
+        async with httpx.AsyncClient(timeout=4.0) as client:
+            wf_res, runs_res = await asyncio.gather(
+                client.get(f"{base}/actions/workflows/oci-retry.yml"),
+                client.get(f"{base}/actions/workflows/oci-retry.yml/runs?per_page=1"),
+            )
+        wf_state = wf_res.json().get("state", "unknown") if wf_res.status_code == 200 else "unavailable"
+        runs_json = runs_res.json() if runs_res.status_code == 200 else {}
+        total_runs = int(runs_json.get("total_count", 0))
+        latest_list = runs_json.get("workflow_runs") or []
+        latest_run = latest_list[0] if latest_list else None
+        payload = {
+            "ok": True,
+            "repo": GITHUB_REPO,
+            "workflow_state": wf_state,
+            "total_runs": total_runs,
+            "latest_run_number": latest_run.get("run_number") if latest_run else None,
+            "latest_status": latest_run.get("conclusion") or latest_run.get("status") if latest_run else None,
+            "latest_created_at": latest_run.get("created_at") if latest_run else None,
         }
-    )
+    except Exception:
+        payload = {
+            "ok": False,
+            "repo": GITHUB_REPO,
+            "workflow_state": "offline",
+            "total_runs": 0,
+            "latest_run_number": None,
+            "latest_status": None,
+            "latest_created_at": None,
+        }
+
+    _cloud_cache["fetched_at"] = now
+    _cloud_cache["data"] = payload
+    return JSONResponse(payload)
+
+
+@app.get("/api/stream")
+async def stream_telemetry(request: Request) -> StreamingResponse:
+    """Push live status, analytics, and logs over Server-Sent Events (SSE)."""
+
+    async def event_generator() -> AsyncIterator[str]:
+        last_digest = ""
+        db = TelemetryDB()
+        while not await request.is_disconnected():
+            payload = {
+                "status": read_status_file(),
+                "analytics": db.get_analytics(recent_limit=30),
+                "logs": read_log_tail(120),
+            }
+            encoded = json.dumps(payload)
+            if encoded != last_digest:
+                last_digest = encoded
+                yield f"data: {encoded}\n\n"
+            await asyncio.sleep(2.0)
+
+    return StreamingResponse(event_generator(), media_type="text/event-stream")
 
 
 @app.get("/api/preflight")

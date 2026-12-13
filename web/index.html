@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>OCI Always Free Provisioner</title>
+  <title>OCI Always Free Provisioner · Local Control Plane</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -15,11 +15,12 @@
         <div class="brand-mark">OCI</div>
         <div>
           <h1>Always Free Provisioner</h1>
-          <p class="subtitle">Local-first control plane &amp; public GitHub Actions bridge</p>
+          <p class="subtitle">Local-first SQLite control plane · real-time SSE telemetry</p>
         </div>
       </div>
 
       <div class="topbar-meta">
+        <span class="chip chip-muted" id="cloud-sync-chip">Cloud: Checking...</span>
         <span class="chip chip-muted" id="target-spec">ap-singapore-2 · VM.Standard.A1.Flex</span>
         <span class="status-pill status-idle" id="status-pill">
           <span class="dot"></span>
@@ -51,7 +52,7 @@
 
     <section class="hero-grid">
       <article class="card metric-card">
-        <span class="card-eyebrow">Retry Counter</span>
+        <span class="card-eyebrow">Session &amp; Lifetime Attempts</span>
         <div class="metric-row">
           <div class="metric-value" id="attempt-count">0</div>
           <span class="metric-badge mono" id="session-uptime">00:00:00</span>
@@ -59,12 +60,12 @@
         <div class="metric-details">
           <div class="detail-line" id="started-at">Started: --</div>
           <div class="detail-line" id="last-attempt-at">Last attempt: --</div>
-          <div class="detail-line" id="hit-breakdown">Capacity misses: 0 · Rate limits: 0</div>
+          <div class="detail-line" id="hit-breakdown">Lifetime: 0 · 429s: 0% · Net err: 0</div>
         </div>
       </article>
 
       <article class="card metric-card">
-        <span class="card-eyebrow">Next Attempt (120s Cadence)</span>
+        <span class="card-eyebrow">Next Attempt</span>
         <div class="metric-value mono" id="countdown">--:--</div>
         <div class="progress-track">
           <div class="progress-fill" id="countdown-bar"></div>
@@ -73,12 +74,12 @@
       </article>
 
       <article class="card metric-card">
-        <span class="card-eyebrow">Compute Allocation</span>
+        <span class="card-eyebrow">API Latency &amp; Target</span>
         <div class="metric-value" id="compute-spec">2 OCPU · 12 GB</div>
         <div class="metric-details">
           <div class="detail-line" id="storage-spec">50 GB Boot · Canonical Ubuntu ARM64</div>
           <div class="detail-line" id="ad-spec">AD: Discovering...</div>
-          <div class="detail-line mono" id="pid-spec">Worker PID: --</div>
+          <div class="detail-line mono" id="latency-spec">Avg Latency: -- ms · PID: --</div>
         </div>
       </article>
 
@@ -91,8 +92,25 @@
             <button class="btn btn-danger" id="stop-btn" type="button">Stop</button>
           </div>
         </div>
-        <p class="metric-foot" id="control-feedback">Bound locally to 127.0.0.1:8765</p>
+        <p class="metric-foot" id="control-feedback">SSE stream connected (127.0.0.1:8765)</p>
       </article>
+    </section>
+
+    <section class="card analytics-card">
+      <div class="card-header">
+        <div>
+          <h2>OCI API Latency &amp; Outcome Trend</h2>
+          <p class="card-sub">Last 30 persisted attempts from <code>telemetry.db</code> (SQLite WAL)</p>
+        </div>
+        <div class="analytics-pills">
+          <span class="chip chip-muted" id="stat-total-sessions">Sessions: 0</span>
+          <span class="chip chip-muted" id="stat-avg-latency">Avg: 0 ms</span>
+          <span class="chip chip-muted" id="stat-rate-pct">429 Rate: 0%</span>
+        </div>
+      </div>
+      <div class="sparkline-wrap">
+        <svg id="latency-svg" viewBox="0 0 600 84" preserveAspectRatio="none" aria-label="API latency sparkline"></svg>
+      </div>
     </section>
 
     <main class="main-grid">
@@ -100,22 +118,61 @@
         <div class="card-header">
           <div>
             <h2>Live Retry Telemetry</h2>
-            <p class="card-sub">Tail of <code>oci_retry.log</code> (auto-refreshes every 3s)</p>
+            <p class="card-sub">Tail of <code>oci_retry.log</code> (real-time SSE)</p>
           </div>
           <div class="log-actions">
+            <input class="input-sm" id="log-search" type="search" placeholder="Filter logs..." aria-label="Filter logs" />
+            <select class="input-sm" id="log-level" aria-label="Log level filter">
+              <option value="ALL">ALL</option>
+              <option value="WARNING">WARN+</option>
+              <option value="ERROR">ERROR</option>
+            </select>
             <label class="toggle">
               <input type="checkbox" id="autoscroll-toggle" checked />
-              <span>Auto-scroll</span>
+              <span>Scroll</span>
             </label>
             <button class="btn btn-ghost" id="refresh-btn" type="button">Refresh</button>
           </div>
         </div>
         <div class="log-terminal" id="log-terminal" role="log" aria-live="polite">
-          <div class="log-empty">Loading logs...</div>
+          <div class="log-empty">Connecting to local telemetry stream...</div>
         </div>
       </section>
 
       <aside class="side-stack">
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2>Worker Settings</h2>
+              <p class="card-sub">Persisted in <code>telemetry.db</code> (applies on next start)</p>
+            </div>
+          </div>
+          <form class="settings-form" id="settings-form">
+            <div class="form-grid">
+              <label class="field">
+                <span>Interval (s)</span>
+                <input type="number" id="cfg-interval" min="60" max="600" step="10" required />
+              </label>
+              <label class="field">
+                <span>OCPUs (1–4)</span>
+                <input type="number" id="cfg-ocpus" min="1" max="4" step="1" required />
+              </label>
+              <label class="field">
+                <span>RAM GB (1–24)</span>
+                <input type="number" id="cfg-ram" min="1" max="24" step="1" required />
+              </label>
+              <label class="field">
+                <span>Boot GB (47–200)</span>
+                <input type="number" id="cfg-boot" min="47" max="200" step="1" required />
+              </label>
+            </div>
+            <div class="form-actions">
+              <button class="btn btn-secondary" type="submit">Save Settings</button>
+              <span class="metric-foot" id="settings-feedback"></span>
+            </div>
+          </form>
+        </section>
+
         <section class="card">
           <div class="card-header">
             <div>
@@ -133,33 +190,8 @@
               <p class="card-sub">External cron triggers every 120s (--once) · Auto-ends on success</p>
             </div>
           </div>
-
-          <div class="lifecycle-steps">
-            <div class="lifecycle-step">
-              <span class="step-num">1</span>
-              <div>
-                <strong>120s Cloud Retries</strong>
-                <p>Public repo uses unlimited Actions minutes with secrets masked from logs.</p>
-              </div>
-            </div>
-            <div class="lifecycle-step">
-              <span class="step-num">2</span>
-              <div>
-                <strong>GitHub Issue Alert</strong>
-                <p>Opens an issue with message <code>server alloted</code> the moment OCI allocates.</p>
-              </div>
-            </div>
-            <div class="lifecycle-step">
-              <span class="step-num">3</span>
-              <div>
-                <strong>Project Auto-Termination</strong>
-                <p>Runs <code>gh workflow disable</code> automatically so retries stop permanently.</p>
-              </div>
-            </div>
-          </div>
-
           <div class="secrets-section">
-            <span class="card-eyebrow">Required GitHub Repository Secrets</span>
+            <span class="card-eyebrow">Required GitHub Repository Secrets (Click to Copy)</span>
             <div class="secrets-grid" id="secrets-grid"></div>
           </div>
         </section>

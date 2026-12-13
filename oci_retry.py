@@ -17,12 +17,13 @@ import base64
 import json
 import logging
 import os
+import random
 import socket
 import subprocess
 import sys
 import tempfile
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta, timezone
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -42,8 +43,10 @@ from oci.core.models import (
     RouteRule,
     UpdateRouteTableDetails,
 )
-from oci.exceptions import ConfigFileNotFound, InvalidConfig, ServiceError
+from oci.exceptions import ConfigFileNotFound, InvalidConfig, RequestException, ServiceError
 from oci.identity import IdentityClient
+
+from db import TelemetryDB
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 LOG_FILE = SCRIPT_DIR / "oci_retry.log"
@@ -68,9 +71,19 @@ DEFAULT_MEMORY_GB = 12.0
 DEFAULT_BOOT_GB = 50
 DEFAULT_INTERVAL_SECONDS = 120
 DEFAULT_RATE_LIMIT_BACKOFF_SECONDS = 60
+MAX_RATE_LIMIT_BACKOFF_SECONDS = 300
 DEFAULT_OS = "Canonical Ubuntu"
 
 logger = logging.getLogger("oci_retry")
+
+
+def compute_rate_limit_backoff(consecutive_hits: int) -> int:
+    """Compute bounded exponential backoff (60s -> 120s -> 240s -> 300s) for 429s."""
+    hits = max(1, consecutive_hits)
+    return min(
+        MAX_RATE_LIMIT_BACKOFF_SECONDS,
+        DEFAULT_RATE_LIMIT_BACKOFF_SECONDS * (2 ** (hits - 1)),
+    )
 
 
 @dataclass(frozen=True)
@@ -111,6 +124,8 @@ class RetryStatus:
     pid: int | None = None
     out_of_capacity_hits: int = 0
     rate_limit_hits: int = 0
+    network_error_hits: int = 0
+    last_latency_ms: float | None = None
     availability_domain: str | None = None
     image_name: str | None = None
     allotted: bool = False
@@ -543,15 +558,40 @@ def run_retry_loop(cfg: LaunchConfig) -> int:
             return 0
 
     tmp_key_path: Path | None = None
+    db: TelemetryDB | None = None
+    session_id: int | None = None
+    session_final_status = "stopped"
     try:
+        if not cfg.ci_mode:
+            db = TelemetryDB()
+            saved = db.get_settings()
+            if cfg.interval_seconds == DEFAULT_INTERVAL_SECONDS:
+                cfg = replace(cfg, interval_seconds=int(saved["interval_seconds"]))
+            if cfg.ocpus == DEFAULT_OCPUS:
+                cfg = replace(cfg, ocpus=float(saved["ocpus"]))
+            if cfg.memory_gb == DEFAULT_MEMORY_GB:
+                cfg = replace(cfg, memory_gb=float(saved["memory_gb"]))
+            if cfg.boot_gb == DEFAULT_BOOT_GB:
+                cfg = replace(cfg, boot_gb=int(saved["boot_gb"]))
+
         try:
             oci_config, tmp_key_path = load_oci_config_and_key_file(cfg)
         except (ConfigFileNotFound, InvalidConfig) as exc:
             configure_logging(clear_existing=False, ci_mode=cfg.ci_mode)
             logger.error("OCI config error: %s", exc)
+            session_final_status = "error"
             return 1
 
         region = str(oci_config.get("region", "unknown"))
+        if db is not None:
+            session_id = db.start_session(
+                mode="local",
+                region=region,
+                shape=cfg.shape,
+                ocpus=cfg.ocpus,
+                memory_gb=cfg.memory_gb,
+                interval_seconds=cfg.interval_seconds,
+            )
         status = RetryStatus(
             state="initializing",
             attempt=0,
@@ -633,6 +673,7 @@ def run_retry_loop(cfg: LaunchConfig) -> int:
         )
 
         attempt = 0
+        consecutive_429 = 0
         while True:
             for idx, ad in enumerate(ads, start=1):
                 attempt += 1
@@ -669,9 +710,23 @@ def run_retry_loop(cfg: LaunchConfig) -> int:
                     ),
                     metadata={"ssh_authorized_keys": ssh_key},
                 )
+                t0 = time.perf_counter()
                 try:
                     resp = compute.launch_instance(details)
+                    latency_ms = (time.perf_counter() - t0) * 1000.0
+                    status.last_latency_ms = round(latency_ms, 1)
+                    consecutive_429 = 0
                     instance = resp.data
+                    if db is not None and session_id is not None:
+                        db.record_attempt(
+                            session_id,
+                            attempt,
+                            ad_label,
+                            "allotted",
+                            200,
+                            latency_ms,
+                            "server alloted",
+                        )
                     if cfg.ci_mode:
                         logger.info("Instance launch accepted!")
                     else:
@@ -684,45 +739,111 @@ def run_retry_loop(cfg: LaunchConfig) -> int:
                         status,
                         ci_mode=cfg.ci_mode,
                     )
+                    session_final_status = "allotted"
                     return 0
                 except ServiceError as exc:
+                    latency_ms = (time.perf_counter() - t0) * 1000.0
+                    status.last_latency_ms = round(latency_ms, 1)
                     msg = (exc.message or "").lower()
                     if exc.status == 429 or "too many requests" in msg:
+                        consecutive_429 += 1
+                        backoff = compute_rate_limit_backoff(consecutive_429)
                         logger.warning(
-                            "Rate limited (429). Backing off extra %ds...",
-                            DEFAULT_RATE_LIMIT_BACKOFF_SECONDS,
+                            "Rate limited (429, streak=%d). Backing off extra %ds...",
+                            consecutive_429,
+                            backoff,
                         )
                         status.state = "rate_limited"
                         status.rate_limit_hits += 1
-                        status.last_message = "Rate limited (429), backing off..."
+                        status.last_message = f"Rate limited (429), backing off {backoff}s..."
+                        if db is not None and session_id is not None:
+                            db.record_attempt(
+                                session_id,
+                                attempt,
+                                ad_label,
+                                "rate_limited",
+                                exc.status,
+                                latency_ms,
+                                f"429 TooManyRequests (backoff {backoff}s)",
+                            )
                         if not cfg.ci_mode:
                             write_status(status)
-                        time.sleep(DEFAULT_RATE_LIMIT_BACKOFF_SECONDS)
+                        time.sleep(backoff)
                     elif (
                         "out of host capacity" in msg
                         or "out of capacity" in msg
                         or exc.status == 500
                     ):
-                        logger.info("Out of capacity in %s.", ad_label)
+                        consecutive_429 = 0
+                        logger.info("Out of capacity in %s (%.0fms).", ad_label, latency_ms)
                         status.out_of_capacity_hits += 1
                         status.last_message = f"Out of capacity in {ad_label}."
+                        if db is not None and session_id is not None:
+                            db.record_attempt(
+                                session_id,
+                                attempt,
+                                ad_label,
+                                "out_of_capacity",
+                                exc.status,
+                                latency_ms,
+                                "Out of host capacity",
+                            )
                     elif "limitexceeded" in msg.replace(" ", "") or "quota" in msg:
                         logger.error("Quota/Limit exceeded: %s", exc.message)
                         status.state = "error"
                         status.last_message = f"Quota exceeded: {exc.message}"
+                        if db is not None and session_id is not None:
+                            db.record_attempt(
+                                session_id,
+                                attempt,
+                                ad_label,
+                                "quota_exceeded",
+                                exc.status,
+                                latency_ms,
+                                str(exc.message),
+                            )
                         if not cfg.ci_mode:
                             write_status(status)
+                        session_final_status = "error"
                         return 1
                     else:
                         logger.error("OCI API error (%s): %s", exc.status, exc.message)
                         status.state = "error"
                         status.last_message = f"OCI API error ({exc.status})"
+                        if db is not None and session_id is not None:
+                            db.record_attempt(
+                                session_id,
+                                attempt,
+                                ad_label,
+                                "api_error",
+                                exc.status,
+                                latency_ms,
+                                str(exc.message),
+                            )
                         if not cfg.ci_mode:
                             write_status(status)
+                        session_final_status = "error"
                         return 1
+                except (RequestException, OSError) as exc:
+                    latency_ms = (time.perf_counter() - t0) * 1000.0
+                    status.last_latency_ms = round(latency_ms, 1)
+                    status.network_error_hits += 1
+                    status.last_message = "Transient network error; retrying next round."
+                    logger.warning("Transient network error during launch: %s", exc)
+                    if db is not None and session_id is not None:
+                        db.record_attempt(
+                            session_id,
+                            attempt,
+                            ad_label,
+                            "network_error",
+                            None,
+                            latency_ms,
+                            str(exc),
+                        )
 
             if cfg.once:
                 logger.info("--once flag set; exiting after single round.")
+                session_final_status = "completed_once"
                 return 0 if cfg.ci_mode else 2
 
             if deadline_monotonic is not None:
@@ -732,15 +853,20 @@ def run_retry_loop(cfg: LaunchConfig) -> int:
                         "Time window reached (%.1fm). Exiting cleanly until next scheduled run.",
                         cfg.max_minutes,
                     )
+                    session_final_status = "completed_window"
                     return 0
 
-            logger.info("Sleeping %ds before next round...", cfg.interval_seconds)
+            jitter = 0 if cfg.ci_mode else random.randint(-5, 5)
+            sleep_seconds = max(30, cfg.interval_seconds + jitter)
+            logger.info("Sleeping %ds before next round...", sleep_seconds)
             status.state = "sleeping"
-            status.next_attempt_at = future_iso(cfg.interval_seconds)
+            status.next_attempt_at = future_iso(sleep_seconds)
             if not cfg.ci_mode:
                 write_status(status)
-            time.sleep(cfg.interval_seconds)
+            time.sleep(sleep_seconds)
     finally:
+        if db is not None and session_id is not None:
+            db.end_session(session_id, session_final_status)
         if lock_sock is not None:
             lock_sock.close()
         if tmp_key_path is not None and tmp_key_path.is_file():

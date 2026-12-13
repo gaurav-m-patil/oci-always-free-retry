@@ -10,8 +10,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 import yaml
 from fastapi.testclient import TestClient
-from oci.exceptions import InvalidConfig, ServiceError
+from oci.exceptions import InvalidConfig, RequestException, ServiceError
 
+from db import TelemetryDB
 import oci_retry
 import server
 
@@ -327,3 +328,105 @@ def test_workflow_yaml_and_gitignore_are_valid() -> None:
     assert "github_pat_" not in pages_js
     assert "ocid1." not in pages_js
     assert "ocid1." not in pages_html
+
+
+def test_rate_limit_exponential_backoff_and_network_recovery(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert oci_retry.compute_rate_limit_backoff(1) == 60
+    assert oci_retry.compute_rate_limit_backoff(2) == 120
+    assert oci_retry.compute_rate_limit_backoff(3) == 240
+    assert oci_retry.compute_rate_limit_backoff(4) == 300
+
+    gh_output = tmp_path / "github_output.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(gh_output))
+    monkeypatch.setenv("OCI_USER_OCID", "ocid1.user.oc1..u")
+    monkeypatch.setenv("OCI_FINGERPRINT", "11:22")
+    monkeypatch.setenv("OCI_TENANCY_OCID", "ocid1.tenancy.oc1..t")
+    monkeypatch.setenv("OCI_REGION", "ap-singapore-2")
+    monkeypatch.setenv("OCI_PRIVATE_KEY", "FAKE-PEM")
+    monkeypatch.setenv("OCI_SSH_PUBLIC_KEY", "ssh-ed25519 AAAAkey")
+
+    mock_identity = MagicMock()
+    mock_identity.list_availability_domains.return_value = SimpleNamespace(
+        data=[SimpleNamespace(name="AD-1")]
+    )
+    mock_compute = MagicMock()
+    mock_compute.list_instances.return_value = SimpleNamespace(data=[])
+    mock_compute.list_images.return_value = SimpleNamespace(
+        data=[SimpleNamespace(id="img1", display_name="Ubuntu")]
+    )
+    mock_compute.launch_instance.side_effect = [
+        RequestException("Temporary DNS timeout"),
+        SimpleNamespace(data=SimpleNamespace(id="inst1")),
+    ]
+    mock_vnet = MagicMock()
+    mock_vnet.list_vcns.return_value = SimpleNamespace(data=[SimpleNamespace(id="vcn1")])
+    mock_vnet.list_subnets.return_value = SimpleNamespace(
+        data=[SimpleNamespace(id="sub1", display_name="pub", prohibit_public_ip_on_vnic=False)]
+    )
+
+    cfg = oci_retry.parse_args(["--ci", "--interval", "120"])
+    with (
+        patch("oci.config.validate_config"),
+        patch("oci.wait_until"),
+        patch("oci_retry.IdentityClient", return_value=mock_identity),
+        patch("oci_retry.ComputeClient", return_value=mock_compute),
+        patch("oci_retry.VirtualNetworkClient", return_value=mock_vnet),
+        patch("oci_retry.time.sleep"),
+    ):
+        rc = oci_retry.run_retry_loop(cfg)
+
+    assert rc == 0
+    assert "allotted=true" in gh_output.read_text(encoding="utf-8")
+
+
+def test_sqlite_telemetry_settings_and_csrf_protection(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db = TelemetryDB(tmp_path / "telemetry.db")
+    sid = db.start_session("local", "ap-singapore-2", "VM.Standard.A1.Flex", 2.0, 12.0, 120)
+    db.record_attempt(sid, 1, "AD-1", "out_of_capacity", 500, 180.5, "Out of capacity")
+    db.record_attempt(sid, 2, "AD-1", "rate_limited", 429, 95.0, "429 TooManyRequests")
+    db.end_session(sid, "stopped")
+
+    analytics = db.get_analytics()
+    assert analytics["total_attempts"] == 2
+    assert analytics["total_sessions"] == 1
+    assert analytics["rate_limit_pct"] == 50.0
+    assert analytics["outcomes"]["out_of_capacity"] == 1
+    assert len(analytics["recent_latencies"]) == 2
+
+    monkeypatch.setattr(server, "TelemetryDB", lambda: db)
+    client = TestClient(server.app)
+
+    res_analytics = client.get("/api/analytics")
+    assert res_analytics.status_code == 200
+    assert res_analytics.json()["total_attempts"] == 2
+
+    # Cross-origin POST must be blocked
+    csrf_res = client.post(
+        "/api/settings",
+        headers={"Origin": "https://evil.example"},
+        json={"interval_seconds": 120, "ocpus": 2, "memory_gb": 12, "boot_gb": 50},
+    )
+    assert csrf_res.status_code == 403
+
+    # Valid same-origin POST updates SQLite settings
+    ok_res = client.post(
+        "/api/settings",
+        headers={"Origin": "http://127.0.0.1:8765"},
+        json={"interval_seconds": 150, "ocpus": 2, "memory_gb": 12, "boot_gb": 60},
+    )
+    assert ok_res.status_code == 200
+    assert ok_res.json()["settings"]["interval_seconds"] == 150
+
+    # Invalid bounds rejected
+    bad_res = client.post(
+        "/api/settings",
+        headers={"Origin": "http://127.0.0.1:8765"},
+        json={"interval_seconds": 5, "ocpus": 99, "memory_gb": 12, "boot_gb": 10},
+    )
+    assert bad_res.status_code == 422

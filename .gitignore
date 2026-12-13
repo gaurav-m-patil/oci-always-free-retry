@@ -11,6 +11,8 @@ __pycache__/
 status.json
 status.tmp
 server_info.txt
+telemetry.db
+telemetry.db-*
 
 # Secrets & keys (NEVER commit to a public repo)
 .env

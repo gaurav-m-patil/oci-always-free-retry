@@ -19,14 +19,38 @@ const CHECK_LABELS = {
 };
 
 let nextAttemptIso = null;
+let startedAtIso = null;
+let workerActive = false;
 let intervalSeconds = 120;
 let lastSshCommand = "";
 
-function formatTime(isoString) {
-  if (!isoString) return "No attempts recorded yet";
+function formatClock(isoString, prefix) {
+  if (!isoString) return `${prefix}: --`;
   const dt = new Date(isoString);
-  if (Number.isNaN(dt.getTime())) return "Unknown";
-  return `Last attempt: ${dt.toLocaleTimeString()}`;
+  if (Number.isNaN(dt.getTime())) return `${prefix}: --`;
+  return `${prefix}: ${dt.toLocaleString([], {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  })}`;
+}
+
+function updateUptime() {
+  const el = document.getElementById("session-uptime");
+  if (!startedAtIso || !workerActive) {
+    el.textContent = workerActive ? "00:00:00" : "IDLE";
+    return;
+  }
+  const elapsedSec = Math.max(
+    0,
+    Math.floor((Date.now() - new Date(startedAtIso).getTime()) / 1000)
+  );
+  const hrs = String(Math.floor(elapsedSec / 3600)).padStart(2, "0");
+  const mins = String(Math.floor((elapsedSec % 3600) / 60)).padStart(2, "0");
+  const secs = String(elapsedSec % 60).padStart(2, "0");
+  el.textContent = `${hrs}:${mins}:${secs}`;
 }
 
 function updateCountdown() {
@@ -68,14 +92,31 @@ function renderStatus(data) {
   document.getElementById("target-spec").textContent =
     `${data.region || "ap-singapore-2"} · ${data.shape || "VM.Standard.A1.Flex"}`;
   document.getElementById("attempt-count").textContent = String(data.attempt ?? 0);
-  document.getElementById("last-attempt-at").textContent = formatTime(data.last_attempt_at);
+  document.getElementById("started-at").textContent = formatClock(data.started_at, "Started");
+  document.getElementById("last-attempt-at").textContent = formatClock(
+    data.last_attempt_at,
+    "Last attempt"
+  );
+  document.getElementById("hit-breakdown").textContent =
+    `Capacity misses: ${data.out_of_capacity_hits ?? 0} · Rate limits: ${data.rate_limit_hits ?? 0}`;
   document.getElementById("last-message").textContent = data.last_message || "Ready";
   document.getElementById("compute-spec").textContent =
     `${data.ocpus ?? 2} OCPU · ${data.memory_gb ?? 12} GB`;
+  document.getElementById("storage-spec").textContent = data.image_name
+    ? `50 GB Boot · ${data.image_name}`
+    : "50 GB Boot · Canonical Ubuntu ARM64";
+  document.getElementById("ad-spec").textContent = data.availability_domain
+    ? `AD: ${data.availability_domain}`
+    : "AD: Discovering...";
+  document.getElementById("pid-spec").textContent =
+    data.worker_running && data.pid ? `Worker PID: ${data.pid}` : "Worker PID: --";
 
   intervalSeconds = data.interval_seconds || 120;
   nextAttemptIso = data.next_attempt_at || null;
+  startedAtIso = data.started_at || null;
+  workerActive = Boolean(data.worker_running);
   updateCountdown();
+  updateUptime();
 
   const running = Boolean(data.worker_running);
   const allotted = Boolean(data.allotted);
@@ -228,4 +269,7 @@ document.getElementById("copy-ssh-btn").addEventListener("click", async () => {
 refreshAll();
 refreshPreflight();
 setInterval(refreshAll, 3000);
-setInterval(updateCountdown, 1000);
+setInterval(() => {
+  updateCountdown();
+  updateUptime();
+}, 1000);

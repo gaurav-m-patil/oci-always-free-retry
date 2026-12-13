@@ -52,8 +52,15 @@
     <section class="hero-grid">
       <article class="card metric-card">
         <span class="card-eyebrow">Retry Counter</span>
-        <div class="metric-value" id="attempt-count">0</div>
-        <p class="metric-foot" id="last-attempt-at">No attempts recorded yet</p>
+        <div class="metric-row">
+          <div class="metric-value" id="attempt-count">0</div>
+          <span class="metric-badge mono" id="session-uptime">00:00:00</span>
+        </div>
+        <div class="metric-details">
+          <div class="detail-line" id="started-at">Started: --</div>
+          <div class="detail-line" id="last-attempt-at">Last attempt: --</div>
+          <div class="detail-line" id="hit-breakdown">Capacity misses: 0 · Rate limits: 0</div>
+        </div>
       </article>
 
       <article class="card metric-card">
@@ -68,7 +75,11 @@
       <article class="card metric-card">
         <span class="card-eyebrow">Compute Allocation</span>
         <div class="metric-value" id="compute-spec">2 OCPU · 12 GB</div>
-        <p class="metric-foot" id="storage-spec">50 GB Boot Volume · Canonical Ubuntu ARM64</p>
+        <div class="metric-details">
+          <div class="detail-line" id="storage-spec">50 GB Boot · Canonical Ubuntu ARM64</div>
+          <div class="detail-line" id="ad-spec">AD: Discovering...</div>
+          <div class="detail-line mono" id="pid-spec">Worker PID: --</div>
+        </div>
       </article>
 
       <article class="card controls-card">

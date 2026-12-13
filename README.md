@@ -34,7 +34,7 @@ Because this repository is designed to be **public**, **never commit** `.oci/`, 
    - Create a **Fine-grained Personal Access Token** in GitHub (**Settings → Developer settings → Personal access tokens → Fine-grained tokens**) scoped **only** to `oci-always-free-retry` with **only `Actions: Read and write`** permission.
    - Configure the cron job to send:
      - **Method:** `POST`
-     - **URL:** `https://api.github.com/repos/<YOUR_GITHUB_USERNAME>/oci-always-free-retry/actions/workflows/oci-retry.yml/dispatches`
+     - **URL:** `https://api.github.com/repos/gaurav-m-patil/oci-always-free-retry/actions/workflows/oci-retry.yml/dispatches`
      - **Headers:**
        - `Accept: application/vnd.github+json`
        - `Authorization: Bearer <YOUR_FINE_GRAINED_TOKEN>`

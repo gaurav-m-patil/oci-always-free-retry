@@ -109,6 +109,10 @@ class RetryStatus:
     next_attempt_at: str | None = None
     started_at: str | None = None
     pid: int | None = None
+    out_of_capacity_hits: int = 0
+    rate_limit_hits: int = 0
+    availability_domain: str | None = None
+    image_name: str | None = None
     allotted: bool = False
     public_ip: str | None = None
     instance_id: str | None = None
@@ -265,8 +269,8 @@ def find_latest_image_id(
     operating_system: str,
     shape: str,
     ci_mode: bool = False,
-) -> str:
-    """Find the newest compatible OS image OCID for the given shape."""
+) -> tuple[str, str]:
+    """Find the newest compatible OS image OCID and display name for the given shape."""
     response = compute.list_images(
         compartment_id=compartment_id,
         operating_system=operating_system,
@@ -285,7 +289,7 @@ def find_latest_image_id(
         logger.info("Selected image: %s", chosen.display_name)
     else:
         logger.info("Selected image: %s (%s)", chosen.display_name, chosen.id)
-    return str(chosen.id)
+    return str(chosen.id), str(chosen.display_name)
 
 
 def ensure_public_subnet(
@@ -602,10 +606,12 @@ def run_retry_loop(cfg: LaunchConfig) -> int:
                 logger.info("Discovered %d Availability Domain(s) in %s.", len(ads), region)
             else:
                 logger.info("Availability Domains: %s", ", ".join(ads))
+                status.availability_domain = ", ".join(ads)
 
-            image_id = find_latest_image_id(
+            image_id, image_name = find_latest_image_id(
                 compute, compartment_id, cfg.operating_system, cfg.shape, ci_mode=cfg.ci_mode
             )
+            status.image_name = image_name
             subnet_id = ensure_public_subnet(
                 vnet, compartment_id, cfg.subnet_id, ci_mode=cfg.ci_mode
             )
@@ -687,6 +693,7 @@ def run_retry_loop(cfg: LaunchConfig) -> int:
                             DEFAULT_RATE_LIMIT_BACKOFF_SECONDS,
                         )
                         status.state = "rate_limited"
+                        status.rate_limit_hits += 1
                         status.last_message = "Rate limited (429), backing off..."
                         if not cfg.ci_mode:
                             write_status(status)
@@ -697,6 +704,7 @@ def run_retry_loop(cfg: LaunchConfig) -> int:
                         or exc.status == 500
                     ):
                         logger.info("Out of capacity in %s.", ad_label)
+                        status.out_of_capacity_hits += 1
                         status.last_message = f"Out of capacity in {ad_label}."
                     elif "limitexceeded" in msg.replace(" ", "") or "quota" in msg:
                         logger.error("Quota/Limit exceeded: %s", exc.message)

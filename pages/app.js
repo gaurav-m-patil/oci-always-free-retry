@@ -253,7 +253,22 @@ function showRateLimitState(statusCode) {
 }
 
 async function syncGitHub() {
+  const snapshotUrl = `https://raw.githubusercontent.com/${owner}/${repo}/status/cloud_status.json?t=${Date.now()}`;
   try {
+    const snapRes = await fetch(snapshotUrl, { cache: "no-store" });
+    if (snapRes.ok) {
+      const snap = await snapRes.json();
+      if (snap.runs) renderRuns(snap.runs);
+      let allotted = Boolean(snap.allotted);
+      if (snap.issues) allotted = renderIssues(snap.issues) || allotted;
+      if (snap.wf) renderWorkflow(snap.wf, allotted);
+      saveCachedPayload({ wf: snap.wf, runs: snap.runs, issues: snap.issues });
+      document.getElementById("last-sync").textContent =
+        `Synced: ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+      document.getElementById("api-foot").textContent = "Live snapshot · 120s";
+      return;
+    }
+
     const [wfRes, runsRes, issuesRes] = await Promise.all([
       fetch(`${apiBase}/actions/workflows/oci-retry.yml`),
       fetch(`${apiBase}/actions/workflows/oci-retry.yml/runs?per_page=15`),

@@ -8,7 +8,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: read
+  contents: write
   issues: write
   actions: write
 
@@ -54,3 +54,70 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh workflow disable "oci-retry.yml"
+
+      - name: Publish Cloud Monitor status snapshot
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ALLOTTED: ${{ steps.retry.outputs.allotted }}
+        run: |
+          python - << 'EOF'
+          import json, os, subprocess
+          from datetime import datetime, timezone
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          def gh_json(endpoint):
+              res = subprocess.run(["gh", "api", endpoint], capture_output=True, text=True)
+              return json.loads(res.stdout) if res.returncode == 0 and res.stdout.strip() else None
+
+          wf = gh_json(f"repos/{repo}/actions/workflows/oci-retry.yml") or {}
+          runs_raw = gh_json(f"repos/{repo}/actions/workflows/oci-retry.yml/runs?per_page=15") or {}
+          issues_raw = gh_json(f"repos/{repo}/issues?state=all&per_page=10") or []
+
+          runs_clean = [
+              {
+                  "run_number": r.get("run_number"),
+                  "event": r.get("event"),
+                  "status": r.get("status"),
+                  "conclusion": r.get("conclusion"),
+                  "created_at": r.get("created_at"),
+                  "updated_at": r.get("updated_at"),
+                  "html_url": r.get("html_url"),
+              }
+              for r in (runs_raw.get("workflow_runs") or [])
+          ]
+          issues_clean = [
+              {
+                  "number": i.get("number"),
+                  "title": i.get("title"),
+                  "body": i.get("body"),
+                  "state": i.get("state"),
+                  "created_at": i.get("created_at"),
+                  "html_url": i.get("html_url"),
+                  "pull_request": i.get("pull_request"),
+              }
+              for i in (issues_raw if isinstance(issues_raw, list) else [])
+          ]
+
+          snapshot = {
+              "updated_at": datetime.now(timezone.utc).isoformat(),
+              "wf": {"state": wf.get("state", "active")},
+              "runs": {
+                  "total_count": runs_raw.get("total_count", len(runs_clean)),
+                  "workflow_runs": runs_clean,
+              },
+              "issues": issues_clean,
+              "allotted": os.environ.get("ALLOTTED") == "true",
+          }
+          with open("/tmp/cloud_status.json", "w", encoding="utf-8") as f:
+              json.dump(snapshot, f)
+          EOF
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan status-tmp
+          git rm -rf . --quiet || true
+          cp /tmp/cloud_status.json cloud_status.json
+          git add cloud_status.json
+          git commit -m "chore: update cloud status snapshot" --quiet
+          git push --force origin status-tmp:status

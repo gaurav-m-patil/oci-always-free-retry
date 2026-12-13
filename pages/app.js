@@ -221,21 +221,24 @@ const panelCard = document.getElementById("panel-card");
 const togglePanelBtn = document.getElementById("toggle-panel-btn");
 
 function setPanelExpanded(expanded) {
+  if (!panelCard || !togglePanelBtn) return;
   panelCard.classList.toggle("collapsed", !expanded);
   togglePanelBtn.setAttribute("aria-expanded", String(expanded));
   togglePanelBtn.textContent = expanded ? "▾" : "▸";
 }
 
-togglePanelBtn.addEventListener("click", () => {
-  const isCollapsed = panelCard.classList.contains("collapsed");
-  setPanelExpanded(isCollapsed);
-});
+if (togglePanelBtn && panelCard) {
+  togglePanelBtn.addEventListener("click", () => {
+    const isCollapsed = panelCard.classList.contains("collapsed");
+    setPanelExpanded(isCollapsed);
+  });
+}
 
 for (const btn of document.querySelectorAll(".tab")) {
   btn.addEventListener("click", () => {
     const wasActive = btn.classList.contains("active");
-    const isCollapsed = panelCard.classList.contains("collapsed");
-    if (wasActive && !isCollapsed) {
+    const isCollapsed = panelCard ? panelCard.classList.contains("collapsed") : false;
+    if (panelCard && wasActive && !isCollapsed) {
       setPanelExpanded(false);
       return;
     }

@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OCI Always Free Provisioner · Cloud Monitor</title>
+  <link rel="stylesheet" href="./pages/styles.css" />
+</head>
+<body>
+  <div class="ambient-glow" aria-hidden="true"></div>
+
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">OCI</div>
+        <div>
+          <h1>Always Free Cloud Monitor</h1>
+          <p class="subtitle">Live GitHub Actions &amp; server allotment tracker for <code id="repo-slug">gaurav-m-patil/oci-always-free-retry</code></p>
+        </div>
+      </div>
+
+      <div class="topbar-meta">
+        <span class="chip chip-muted">ap-singapore-2 · VM.Standard.A1.Flex · 2 OCPU / 12 GB</span>
+        <span class="status-pill status-idle" id="status-pill">
+          <span class="dot"></span>
+          <span id="status-label">LOADING</span>
+        </span>
+      </div>
+    </header>
+
+    <section class="banner-allotted hidden" id="allotted-banner">
+      <div class="banner-badge">MISSION COMPLETE</div>
+      <h2>server alloted</h2>
+      <p class="banner-sub">
+        GitHub Actions detected your Oracle Cloud instance and automatically disabled the workflow. Log into Oracle Cloud Console to view your instance IP.
+      </p>
+      <div class="banner-actions">
+        <a class="btn btn-primary" id="issue-link" href="#" target="_blank" rel="noopener noreferrer">View GitHub Issue</a>
+        <a class="btn btn-secondary" href="https://cloud.oracle.com/compute/instances" target="_blank" rel="noopener noreferrer">Open Oracle Console</a>
+      </div>
+    </section>
+
+    <section class="hero-grid">
+      <article class="card metric-card">
+        <span class="card-eyebrow">Total Cloud Runs</span>
+        <div class="metric-value" id="total-runs">0</div>
+        <div class="metric-details">
+          <div class="detail-line" id="first-run">First run: --</div>
+          <div class="detail-line" id="last-run">Latest run: --</div>
+        </div>
+      </article>
+
+      <article class="card metric-card">
+        <span class="card-eyebrow">Next Cron Trigger (~120s)</span>
+        <div class="metric-value mono" id="countdown">--:--</div>
+        <div class="progress-track">
+          <div class="progress-fill" id="countdown-bar"></div>
+        </div>
+        <p class="metric-foot" id="latest-outcome">Waiting for GitHub API...</p>
+      </article>
+
+      <article class="card metric-card">
+        <span class="card-eyebrow">Workflow Lifecycle</span>
+        <div class="metric-value" id="workflow-state">--</div>
+        <div class="metric-details">
+          <div class="detail-line">Trigger: External Cron → workflow_dispatch</div>
+          <div class="detail-line">Auto-ends via gh workflow disable on success</div>
+        </div>
+      </article>
+
+      <article class="card metric-card">
+        <span class="card-eyebrow">Quick Links</span>
+        <div class="links-stack">
+          <a class="btn btn-primary" id="actions-link" href="https://github.com/gaurav-m-patil/oci-always-free-retry/actions" target="_blank" rel="noopener noreferrer">Open Actions Tab</a>
+          <div class="controls-row">
+            <a class="btn btn-secondary" id="issues-link" href="https://github.com/gaurav-m-patil/oci-always-free-retry/issues" target="_blank" rel="noopener noreferrer">Issues</a>
+            <button class="btn btn-secondary" id="refresh-btn" type="button">Refresh</button>
+          </div>
+        </div>
+        <p class="metric-foot" id="api-foot">Polls GitHub public API every 45s</p>
+      </article>
+    </section>
+
+    <main class="main-grid">
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2>Recent GitHub Actions Runs</h2>
+            <p class="card-sub">Live history from <code>oci-retry.yml</code> (click any run to open logs)</p>
+          </div>
+          <span class="chip chip-muted" id="last-sync">Synced: --</span>
+        </div>
+        <div class="runs-list" id="runs-list">
+          <div class="empty-state">Loading recent workflow runs...</div>
+        </div>
+      </section>
+
+      <aside class="side-stack">
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2>Public Security &amp; Alerts</h2>
+              <p class="card-sub">Zero secrets exposed in GitHub Pages or logs</p>
+            </div>
+          </div>
+          <ul class="info-list">
+            <li>
+              <strong>Alert Method</strong>
+              <span>GitHub Issue titled <code>server alloted</code></span>
+            </li>
+            <li>
+              <strong>Credential Storage</strong>
+              <span>Encrypted in GitHub Actions Secrets only</span>
+            </li>
+            <li>
+              <strong>Public Log Redaction</strong>
+              <span>OCIDs, SSH keys, and public IP suppressed in CI</span>
+            </li>
+            <li>
+              <strong>Auto-Termination</strong>
+              <span>Workflow disables itself once allotted</span>
+            </li>
+          </ul>
+        </section>
+
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2>GitHub Issues Feed</h2>
+              <p class="card-sub">Monitors for the <code>server alloted</code> alert</p>
+            </div>
+          </div>
+          <div class="issues-list" id="issues-list">
+            <div class="empty-state">Checking issues...</div>
+          </div>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <script src="./pages/app.js"></script>
+</body>
+</html>

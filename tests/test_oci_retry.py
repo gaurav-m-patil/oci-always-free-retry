@@ -323,7 +323,7 @@ def test_workflow_yaml_and_gitignore_are_valid() -> None:
     assert (root / ".nojekyll").is_file()
     pages_html = (root / "index.html").read_text(encoding="utf-8")
     pages_js = (root / "pages" / "app.js").read_text(encoding="utf-8")
-    assert "Always Free Cloud Monitor" in pages_html
+    assert "Cloud Monitor" in pages_html
     assert "github_pat_" not in pages_js
     assert "ocid1." not in pages_js
     assert "ocid1." not in pages_html

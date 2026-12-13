@@ -21,13 +21,11 @@ document.getElementById("issues-link").href = `https://github.com/${slug}/issues
 
 let lastRunCreatedIso = null;
 
-function formatDate(iso) {
+function formatShortTime(iso) {
   if (!iso) return "--";
   const dt = new Date(iso);
   if (Number.isNaN(dt.getTime())) return "--";
-  return dt.toLocaleString([], {
-    month: "short",
-    day: "numeric",
+  return dt.toLocaleTimeString([], {
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
@@ -68,25 +66,22 @@ function renderRuns(runsPayload) {
   list.replaceChildren();
 
   if (runs.length === 0) {
-    document.getElementById("last-run").textContent = "Latest run: None yet";
-    document.getElementById("first-run").textContent = "First visible: --";
-    document.getElementById("latest-outcome").textContent = "Trigger workflow_dispatch to start";
+    document.getElementById("last-run").textContent = "Latest: None";
+    document.getElementById("latest-outcome").textContent = "Waiting for run";
     const empty = document.createElement("div");
     empty.className = "empty-state";
-    empty.textContent = "No workflow runs recorded yet.";
+    empty.textContent = "No workflow runs yet.";
     list.appendChild(empty);
     return;
   }
 
   const latest = runs[0];
-  const oldestVisible = runs[runs.length - 1];
   lastRunCreatedIso = latest.created_at;
   updateCountdown();
 
-  document.getElementById("last-run").textContent = `Latest: ${formatDate(latest.created_at)}`;
-  document.getElementById("first-run").textContent = `Oldest shown: ${formatDate(oldestVisible.created_at)}`;
+  document.getElementById("last-run").textContent = `Latest: ${formatShortTime(latest.created_at)}`;
   document.getElementById("latest-outcome").textContent =
-    `Run #${latest.run_number}: ${latest.status} (${latest.conclusion || "running"})`;
+    `#${latest.run_number} · ${latest.conclusion || latest.status}`;
 
   for (const run of runs) {
     const link = document.createElement("a");
@@ -96,13 +91,14 @@ function renderRuns(runsPayload) {
     link.rel = "noopener noreferrer";
 
     const left = document.createElement("div");
+    left.className = "run-left";
     const title = document.createElement("div");
     title.className = "run-title";
     title.textContent = `Run #${run.run_number} · ${run.event}`;
 
     const meta = document.createElement("div");
     meta.className = "run-meta";
-    meta.textContent = `${formatDate(run.created_at)} · updated ${formatDate(run.updated_at)}`;
+    meta.textContent = `${formatShortTime(run.created_at)} → ${formatShortTime(run.updated_at)}`;
     left.append(title, meta);
 
     const badge = document.createElement("span");
@@ -112,10 +108,10 @@ function renderRuns(runsPayload) {
       badge.textContent = run.status.toUpperCase();
     } else if (run.conclusion === "success") {
       badge.classList.add("badge-success");
-      badge.textContent = "COMPLETED";
+      badge.textContent = "OK";
     } else {
       badge.classList.add("badge-failure");
-      badge.textContent = (run.conclusion || "ERROR").toUpperCase();
+      badge.textContent = (run.conclusion || "ERR").toUpperCase();
     }
 
     link.append(left, badge);
@@ -140,7 +136,7 @@ function renderIssues(issues) {
     banner.classList.remove("hidden");
     document.getElementById("issue-link").href = allottedIssue.html_url;
     pill.className = "status-pill status-allotted";
-    label.textContent = "SERVER ALLOTTED";
+    label.textContent = "ALLOTTED";
     lastRunCreatedIso = null;
     updateCountdown();
   }
@@ -148,7 +144,7 @@ function renderIssues(issues) {
   if (realIssues.length === 0) {
     const empty = document.createElement("div");
     empty.className = "empty-state";
-    empty.textContent = "No issues yet — an issue titled 'server alloted' will appear here once allocated.";
+    empty.textContent = "No issues yet — 'server alloted' will appear here once allocated.";
     container.appendChild(empty);
     return false;
   }
@@ -161,12 +157,13 @@ function renderIssues(issues) {
     row.rel = "noopener noreferrer";
 
     const left = document.createElement("div");
+    left.className = "run-left";
     const title = document.createElement("div");
     title.className = "run-title";
     title.textContent = `#${issue.number} · ${issue.title}`;
     const meta = document.createElement("div");
     meta.className = "run-meta";
-    meta.textContent = `Opened ${formatDate(issue.created_at)}`;
+    meta.textContent = `Opened ${formatShortTime(issue.created_at)}`;
     left.append(title, meta);
 
     const badge = document.createElement("span");
@@ -186,7 +183,7 @@ function renderWorkflow(wf, allotted) {
   const label = document.getElementById("status-label");
 
   const state = wf?.state || "unknown";
-  stateEl.textContent = state.toUpperCase();
+  stateEl.textContent = state === "disabled_manually" ? "ENDED" : state.toUpperCase();
 
   if (allotted) return;
 
@@ -195,7 +192,7 @@ function renderWorkflow(wf, allotted) {
     label.textContent = "ACTIVE";
   } else {
     pill.className = "status-pill status-disabled";
-    label.textContent = state.toUpperCase();
+    label.textContent = state === "disabled_manually" ? "ENDED" : state.toUpperCase();
   }
 }
 
@@ -203,29 +200,36 @@ async function syncGitHub() {
   try {
     const [wfRes, runsRes, issuesRes] = await Promise.all([
       fetch(`${apiBase}/actions/workflows/oci-retry.yml`),
-      fetch(`${apiBase}/actions/workflows/oci-retry.yml/runs?per_page=20`),
+      fetch(`${apiBase}/actions/workflows/oci-retry.yml/runs?per_page=15`),
       fetch(`${apiBase}/issues?state=all&per_page=10`),
     ]);
 
-    if (runsRes.ok) {
-      renderRuns(await runsRes.json());
-    }
+    if (runsRes.ok) renderRuns(await runsRes.json());
     let allotted = false;
-    if (issuesRes.ok) {
-      allotted = renderIssues(await issuesRes.json());
-    }
-    if (wfRes.ok) {
-      renderWorkflow(await wfRes.json(), allotted);
-    }
+    if (issuesRes.ok) allotted = renderIssues(await issuesRes.json());
+    if (wfRes.ok) renderWorkflow(await wfRes.json(), allotted);
 
     document.getElementById("last-sync").textContent =
-      `Synced: ${new Date().toLocaleTimeString()}`;
-    document.getElementById("api-foot").textContent =
-      "Polls GitHub public API every 45s";
+      `Synced: ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+    document.getElementById("api-foot").textContent = "Auto-refresh 45s";
   } catch {
-    document.getElementById("api-foot").textContent =
-      "GitHub API rate limit or network error — retry shortly";
+    document.getElementById("api-foot").textContent = "API rate limit — retry soon";
   }
+}
+
+for (const btn of document.querySelectorAll(".tab")) {
+  btn.addEventListener("click", () => {
+    for (const t of document.querySelectorAll(".tab")) {
+      t.classList.remove("active");
+      t.setAttribute("aria-selected", "false");
+    }
+    for (const p of document.querySelectorAll(".tab-pane")) {
+      p.classList.remove("active");
+    }
+    btn.classList.add("active");
+    btn.setAttribute("aria-selected", "true");
+    document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
+  });
 }
 
 document.getElementById("refresh-btn").addEventListener("click", syncGitHub);

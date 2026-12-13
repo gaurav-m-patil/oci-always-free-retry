@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OCI Always Free Provisioner</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="ambient-glow" aria-hidden="true"></div>
+
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">OCI</div>
+        <div>
+          <h1>Always Free Provisioner</h1>
+          <p class="subtitle">Local-first control plane &amp; public GitHub Actions bridge</p>
+        </div>
+      </div>
+
+      <div class="topbar-meta">
+        <span class="chip chip-muted" id="target-spec">ap-singapore-2 · VM.Standard.A1.Flex</span>
+        <span class="status-pill status-idle" id="status-pill">
+          <span class="dot"></span>
+          <span id="status-label">CHECKING</span>
+        </span>
+      </div>
+    </header>
+
+    <section class="banner-allotted hidden" id="allotted-banner">
+      <div class="banner-content">
+        <div class="banner-badge">MISSION COMPLETE</div>
+        <h2>server alloted</h2>
+        <p class="banner-sub">
+          Your Oracle Cloud ARM64 instance is active. Local startup and GitHub automation automatically terminate once allotted.
+        </p>
+        <div class="ssh-box">
+          <div>
+            <span class="ssh-label">Public IP</span>
+            <code id="allotted-ip">Checking OCI...</code>
+          </div>
+          <div>
+            <span class="ssh-label">SSH Command</span>
+            <code id="allotted-ssh">ssh ubuntu@...</code>
+          </div>
+          <button class="btn btn-primary" id="copy-ssh-btn" type="button">Copy SSH</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="hero-grid">
+      <article class="card metric-card">
+        <span class="card-eyebrow">Retry Counter</span>
+        <div class="metric-value" id="attempt-count">0</div>
+        <p class="metric-foot" id="last-attempt-at">No attempts recorded yet</p>
+      </article>
+
+      <article class="card metric-card">
+        <span class="card-eyebrow">Next Attempt (120s Cadence)</span>
+        <div class="metric-value mono" id="countdown">--:--</div>
+        <div class="progress-track">
+          <div class="progress-fill" id="countdown-bar"></div>
+        </div>
+        <p class="metric-foot" id="last-message">Waiting for telemetry...</p>
+      </article>
+
+      <article class="card metric-card">
+        <span class="card-eyebrow">Compute Allocation</span>
+        <div class="metric-value" id="compute-spec">2 OCPU · 12 GB</div>
+        <p class="metric-foot" id="storage-spec">50 GB Boot Volume · Canonical Ubuntu ARM64</p>
+      </article>
+
+      <article class="card controls-card">
+        <span class="card-eyebrow">Local Worker Controls</span>
+        <div class="controls-stack">
+          <button class="btn btn-primary" id="start-btn" type="button">Start Auto-Retry</button>
+          <div class="controls-row">
+            <button class="btn btn-secondary" id="once-btn" type="button">Run Once</button>
+            <button class="btn btn-danger" id="stop-btn" type="button">Stop</button>
+          </div>
+        </div>
+        <p class="metric-foot" id="control-feedback">Bound locally to 127.0.0.1:8765</p>
+      </article>
+    </section>
+
+    <main class="main-grid">
+      <section class="card log-card">
+        <div class="card-header">
+          <div>
+            <h2>Live Retry Telemetry</h2>
+            <p class="card-sub">Tail of <code>oci_retry.log</code> (auto-refreshes every 3s)</p>
+          </div>
+          <div class="log-actions">
+            <label class="toggle">
+              <input type="checkbox" id="autoscroll-toggle" checked />
+              <span>Auto-scroll</span>
+            </label>
+            <button class="btn btn-ghost" id="refresh-btn" type="button">Refresh</button>
+          </div>
+        </div>
+        <div class="log-terminal" id="log-terminal" role="log" aria-live="polite">
+          <div class="log-empty">Loading logs...</div>
+        </div>
+      </section>
+
+      <aside class="side-stack">
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2>Readiness Checklist</h2>
+              <p class="card-sub">Local credentials &amp; public-repo safety guards</p>
+            </div>
+          </div>
+          <ul class="checklist" id="preflight-list"></ul>
+        </section>
+
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2>Public GitHub Actions Bridge</h2>
+              <p class="card-sub">External cron triggers every 120s (--once) · Auto-ends on success</p>
+            </div>
+          </div>
+
+          <div class="lifecycle-steps">
+            <div class="lifecycle-step">
+              <span class="step-num">1</span>
+              <div>
+                <strong>120s Cloud Retries</strong>
+                <p>Public repo uses unlimited Actions minutes with secrets masked from logs.</p>
+              </div>
+            </div>
+            <div class="lifecycle-step">
+              <span class="step-num">2</span>
+              <div>
+                <strong>GitHub Issue Alert</strong>
+                <p>Opens an issue with message <code>server alloted</code> the moment OCI allocates.</p>
+              </div>
+            </div>
+            <div class="lifecycle-step">
+              <span class="step-num">3</span>
+              <div>
+                <strong>Project Auto-Termination</strong>
+                <p>Runs <code>gh workflow disable</code> automatically so retries stop permanently.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="secrets-section">
+            <span class="card-eyebrow">Required GitHub Repository Secrets</span>
+            <div class="secrets-grid" id="secrets-grid"></div>
+          </div>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,21 @@
+# Virtual environments & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local runtime logs, telemetry & allotted server details
+*.log
+*.log.*
+status.json
+status.tmp
+server_info.txt
+
+# Secrets & keys (NEVER commit to a public repo)
+.env
+.env.*
+.oci/
+*.pem
+*.key
+*.pub

@@ -1,0 +1,56 @@
+name: OCI Always Free Retry
+
+on:
+  workflow_dispatch: {}
+
+concurrency:
+  group: oci-always-free-retry
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+  actions: write
+
+jobs:
+  retry-launch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install OCI SDK
+        run: python -m pip install --no-cache-dir "oci>=2.100.0"
+
+      - name: Run single launch attempt
+        id: retry
+        env:
+          OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+          OCI_REGION: ${{ secrets.OCI_REGION }}
+          OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+          OCI_SSH_PUBLIC_KEY: ${{ secrets.OCI_SSH_PUBLIC_KEY }}
+        run: python oci_retry.py --ci --once
+
+      - name: Send GitHub Issue alert
+        if: steps.retry.outputs.allotted == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh issue create \
+            --title "server alloted" \
+            --body "server alloted"
+
+      - name: Disable workflow permanently (end project)
+        if: steps.retry.outputs.allotted == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh workflow disable "oci-retry.yml"

@@ -101,6 +101,7 @@ class LaunchConfig:
     ssh_public_key_path: Path
     subnet_id: str | None
     interval_seconds: int
+    os_version: str = "latest"
     ci_mode: bool = False
     once: bool = False
     max_minutes: float | None = None
@@ -283,6 +284,7 @@ def find_latest_image_id(
     compartment_id: str,
     operating_system: str,
     shape: str,
+    os_version: str = "latest",
     ci_mode: bool = False,
 ) -> tuple[str, str]:
     """Find the newest compatible OS image OCID and display name for the given shape."""
@@ -292,12 +294,20 @@ def find_latest_image_id(
         shape=shape,
         sort_by="TIMECREATED",
         sort_order="DESC",
-        limit=20,
+        limit=30,
     )
     images = response.data
+    if os_version and os_version.lower() != "latest":
+        filtered = [
+            img
+            for img in images
+            if str(getattr(img, "operating_system_version", "")).startswith(os_version)
+        ]
+        if filtered:
+            images = filtered
     if not images:
         raise RuntimeError(
-            f"No images found for OS={operating_system!r} and shape={shape!r}."
+            f"No images found for OS={operating_system!r}, version={os_version!r}, shape={shape!r}."
         )
     chosen = images[0]
     if ci_mode:
@@ -567,6 +577,10 @@ def run_retry_loop(cfg: LaunchConfig) -> int:
             saved = db.get_settings()
             if cfg.interval_seconds == DEFAULT_INTERVAL_SECONDS:
                 cfg = replace(cfg, interval_seconds=int(saved["interval_seconds"]))
+            if cfg.shape == DEFAULT_SHAPE:
+                cfg = replace(cfg, shape=str(saved["shape"]))
+            if cfg.os_version == "latest":
+                cfg = replace(cfg, os_version=str(saved["os_version"]))
             if cfg.ocpus == DEFAULT_OCPUS:
                 cfg = replace(cfg, ocpus=float(saved["ocpus"]))
             if cfg.memory_gb == DEFAULT_MEMORY_GB:
@@ -619,7 +633,12 @@ def run_retry_loop(cfg: LaunchConfig) -> int:
             configure_logging(clear_existing=False, ci_mode=cfg.ci_mode)
             logger.info("Found existing active %s instance in OCI.", cfg.shape)
             finalize_allotted_instance(
-                compute, vnet, compartment_id, existing_id, status, ci_mode=cfg.ci_mode
+                compute,
+                vnet,
+                compartment_id,
+                existing_id,
+                status,
+                ci_mode=cfg.ci_mode,
             )
             return 0
 
@@ -649,7 +668,12 @@ def run_retry_loop(cfg: LaunchConfig) -> int:
                 status.availability_domain = ", ".join(ads)
 
             image_id, image_name = find_latest_image_id(
-                compute, compartment_id, cfg.operating_system, cfg.shape, ci_mode=cfg.ci_mode
+                compute,
+                compartment_id,
+                cfg.operating_system,
+                cfg.shape,
+                os_version=cfg.os_version,
+                ci_mode=cfg.ci_mode,
             )
             status.image_name = image_name
             subnet_id = ensure_public_subnet(
@@ -894,6 +918,7 @@ def parse_args(argv: list[str] | None = None) -> LaunchConfig:
     parser.add_argument("--ram", type=float, default=DEFAULT_MEMORY_GB, help="RAM GB (max 24)")
     parser.add_argument("--boot-gb", type=int, default=DEFAULT_BOOT_GB, help="Boot volume GB")
     parser.add_argument("--os", default=DEFAULT_OS, help="Operating system name")
+    parser.add_argument("--os-version", default="latest", help="OS version prefix (e.g. 24.04, 22.04, latest)")
     parser.add_argument(
         "--ssh-key",
         type=Path,
@@ -933,6 +958,7 @@ def parse_args(argv: list[str] | None = None) -> LaunchConfig:
         memory_gb=args.memory_gb if hasattr(args, "memory_gb") else args.ram,
         boot_gb=args.boot_gb,
         operating_system=args.os,
+        os_version=args.os_version,
         ssh_public_key_path=args.ssh_key,
         subnet_id=args.subnet_id,
         interval_seconds=args.interval,

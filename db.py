@@ -206,6 +206,8 @@ class TelemetryDB:
         """Return persisted runtime settings merged with defaults."""
         defaults: dict[str, Any] = {
             "interval_seconds": 120,
+            "shape": "VM.Standard.A1.Flex",
+            "os_version": "latest",
             "ocpus": 2.0,
             "memory_gb": 12.0,
             "boot_gb": 50,
@@ -225,6 +227,8 @@ class TelemetryDB:
                     defaults[key] = float(val)
                 except ValueError:
                     pass
+            elif key in {"shape", "os_version"}:
+                defaults[key] = val
         return defaults
 
     def save_settings(self, updates: dict[str, Any]) -> dict[str, Any]:

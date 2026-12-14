@@ -502,7 +502,8 @@ h2 {
   color: var(--text-muted);
 }
 
-.field input {
+.field input,
+.field select {
   background: rgba(7, 11, 18, 0.75);
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -510,6 +511,10 @@ h2 {
   padding: 7px 10px;
   font-family: var(--mono);
   font-size: 0.82rem;
+}
+
+.field-full {
+  grid-column: 1 / -1;
 }
 
 .form-actions {

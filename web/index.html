@@ -150,6 +150,21 @@
           <form class="settings-form" id="settings-form">
             <div class="form-grid">
               <label class="field">
+                <span>Compute Shape</span>
+                <select id="cfg-shape">
+                  <option value="VM.Standard.A1.Flex">A1.Flex (ARM64)</option>
+                  <option value="VM.Standard.E2.1.Micro">E2.1.Micro (AMD)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Ubuntu Version</span>
+                <select id="cfg-os-version">
+                  <option value="latest">Latest LTS</option>
+                  <option value="24.04">24.04</option>
+                  <option value="22.04">22.04</option>
+                </select>
+              </label>
+              <label class="field">
                 <span>Interval (s)</span>
                 <input type="number" id="cfg-interval" min="60" max="600" step="10" required />
               </label>

@@ -11,7 +11,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Literal
 
 import httpx
 import oci
@@ -92,6 +92,8 @@ class SettingsPayload(BaseModel):
     """Validated runtime settings persisted in SQLite."""
 
     interval_seconds: int = Field(ge=60, le=600)
+    shape: Literal["VM.Standard.A1.Flex", "VM.Standard.E2.1.Micro"] = "VM.Standard.A1.Flex"
+    os_version: Literal["latest", "24.04", "22.04"] = "latest"
     ocpus: float = Field(ge=1.0, le=4.0)
     memory_gb: float = Field(ge=1.0, le=24.0)
     boot_gb: int = Field(ge=47, le=200)
@@ -308,6 +310,7 @@ async def get_preflight() -> JSONResponse:
     oci_configured = False
     key_file_exists = False
     region = None
+    config_error = None
 
     if oci_cfg_path.is_file():
         try:
@@ -316,8 +319,13 @@ async def get_preflight() -> JSONResponse:
             region = str(cfg.get("region", ""))
             key_path = Path(str(cfg.get("key_file", "")))
             key_file_exists = key_path.is_file()
-        except Exception:
+            if not key_file_exists:
+                config_error = f"Private key file not found at {key_path}"
+        except Exception as exc:
             oci_configured = False
+            config_error = str(exc)
+    else:
+        config_error = f"Missing OCI config file at {oci_cfg_path}"
 
     ssh_dir = Path.home() / ".ssh"
     ssh_key_exists = any(
@@ -347,6 +355,7 @@ async def get_preflight() -> JSONResponse:
                 ).is_file(),
             },
             "region": region,
+            "config_error": config_error,
             "required_github_secrets": [
                 "OCI_USER_OCID",
                 "OCI_FINGERPRINT",

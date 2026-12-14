@@ -430,3 +430,42 @@ def test_sqlite_telemetry_settings_and_csrf_protection(
         json={"interval_seconds": 5, "ocpus": 99, "memory_gb": 12, "boot_gb": 10},
     )
     assert bad_res.status_code == 422
+
+
+def test_os_version_filter_and_shape_settings(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mock_compute = MagicMock()
+    mock_compute.list_images.return_value = SimpleNamespace(
+        data=[
+            SimpleNamespace(id="img24", display_name="Ubuntu-24.04", operating_system_version="24.04"),
+            SimpleNamespace(id="img22", display_name="Ubuntu-22.04", operating_system_version="22.04"),
+        ]
+    )
+    img_id, img_name = oci_retry.find_latest_image_id(
+        mock_compute, "comp1", "Canonical Ubuntu", "VM.Standard.A1.Flex", os_version="22.04", ci_mode=True
+    )
+    assert img_id == "img22"
+    assert img_name == "Ubuntu-22.04"
+
+    db = TelemetryDB(tmp_path / "telemetry.db")
+    monkeypatch.setattr(server, "TelemetryDB", lambda: db)
+    client = TestClient(server.app)
+
+    res = client.post(
+        "/api/settings",
+        headers={"Origin": "http://127.0.0.1:8765"},
+        json={
+            "interval_seconds": 120,
+            "shape": "VM.Standard.E2.1.Micro",
+            "os_version": "22.04",
+            "ocpus": 1,
+            "memory_gb": 1,
+            "boot_gb": 50,
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()["settings"]
+    assert body["shape"] == "VM.Standard.E2.1.Micro"
+    assert body["os_version"] == "22.04"

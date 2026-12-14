@@ -1,0 +1,77 @@
+# Dependencies & package caches
+node_modules/
+.pnp/
+.pnp.js
+vendor/
+venv/
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Lockfiles & package metadata
+package-lock.json
+yarn.lock
+pnpm-lock.yaml
+bun.lockb
+Pipfile.lock
+poetry.lock
+Cargo.lock
+composer.lock
+
+# Build outputs & artifacts
+dist/
+build/
+out/
+.next/
+.nuxt/
+.output/
+.svelte-kit/
+coverage/
+*.tsbuildinfo
+
+# VCS & IDE
+.git/
+.svn/
+.DS_Store
+Thumbs.db
+
+# Secrets & logs
+.env
+.env.*
+!.env.example
+*.log
+logs/
+
+# Binaries, archives & heavy media
+*.exe
+*.dll
+*.so
+*.dylib
+*.apk
+*.dex
+*.jar
+*.zip
+*.tar.gz
+*.7z
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp
+*.ico
+*.mp4
+*.mov
+*.webm
+*.mp3
+*.wav
+*.pdf
+*.woff
+*.woff2
+*.ttf
+*.eot
+*.sqlite
+*.db

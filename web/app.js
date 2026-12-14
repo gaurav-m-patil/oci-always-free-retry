@@ -281,6 +281,8 @@ async function loadSettings() {
     const res = await fetch("/api/settings");
     if (!res.ok) return;
     const s = await res.json();
+    document.getElementById("cfg-shape").value = s.shape || "VM.Standard.A1.Flex";
+    document.getElementById("cfg-os-version").value = s.os_version || "latest";
     document.getElementById("cfg-interval").value = s.interval_seconds;
     document.getElementById("cfg-ocpus").value = s.ocpus;
     document.getElementById("cfg-ram").value = s.memory_gb;
@@ -365,6 +367,8 @@ document.getElementById("settings-form").addEventListener("submit", async (e) =>
   const feedback = document.getElementById("settings-feedback");
   feedback.textContent = "Saving...";
   const body = {
+    shape: document.getElementById("cfg-shape").value,
+    os_version: document.getElementById("cfg-os-version").value,
     interval_seconds: Number(document.getElementById("cfg-interval").value),
     ocpus: Number(document.getElementById("cfg-ocpus").value),
     memory_gb: Number(document.getElementById("cfg-ram").value),
